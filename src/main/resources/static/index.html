@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>My shop</title>
+<style>
+:root{--ink:#1c2340;--brand:#2f3f9e;--sun:#f2b134;--bg:#eef1f8}
+body{font-family:system-ui,sans-serif;max-width:920px;margin:auto;padding:16px;background:var(--bg);color:var(--ink)}
+body>h1{background:var(--brand);color:#fff;padding:20px;border-radius:14px;border-bottom:6px solid var(--sun)}
+input,select,button{font:inherit;padding:10px;margin:4px 4px 4px 0;border-radius:8px;border:1px solid #bcc3dc}
+button{background:var(--brand);color:#fff;border:0;cursor:pointer}button:hover{filter:brightness(1.15)}
+nav button{background:var(--ink)}[hidden]{display:none!important}#msg{font-weight:600}
+#auth,#client,#admin,.row{background:#fff;border-radius:14px;padding:16px;margin:12px 0}
+#auth{max-width:340px;margin:auto}#auth input,#order input:not([type=file]),#order select{display:block;width:100%;box-sizing:border-box}
+#products{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+#products .row{margin:0}#products button{display:block;width:100%}
+#client{border-top:6px solid var(--sun)}fieldset{border:1px solid #bcc3dc;border-radius:10px}
+#info{background:#fff6df;border-radius:10px;padding:14px;font-size:1.1rem;white-space:pre-line}
+</style></head><body>
+<h1>My shop</h1><nav id="nav" hidden><button onclick="show('shop')">Products</button><button onclick="show('mine')">My orders</button><button onclick="location.reload()">Log out</button></nav><p id="msg" role="status"></p>
+<div id="auth"><h2>Log in</h2><input id="email" type="email" placeholder="Email"><input id="pass" type="password" placeholder="Password (8+ characters)">
+<button onclick="login()">Log in</button><button onclick="register()">Register</button></div>
+<div id="shop" hidden><h2>Choose a product</h2><div id="products"></div></div>
+<div id="client" hidden><h2>Your order</h2>
+<form id="order" oninput="quote()"><p id="chosen"></p><input type="hidden" name="productId" id="choice">Quantity<input name="quantity" type="number" min="1" value="1">
+<input name="name" placeholder="Full name" required><input name="phone" placeholder="Phone" required><input name="address" placeholder="Address" required>
+<select name="method" onchange="traiteFields(this.value==='TRAITE')"><option value="ESPECES">Espèces</option><option value="TRAITE">Kembiala (traite)</option></select>
+<fieldset id="traite" hidden disabled><legend>Traite information</legend>Work status
+<select name="sector" required><option value="">Choose your status</option><option value="PUBLIC">Public sector</option><option value="PRIVATE">Private sector</option><option value="RETIRED">Retraité</option></select><input name="cinNumber" placeholder="CIN number (8 digits)" pattern="[0-9]{8}" required><input name="job" placeholder="Job and employer (or former employer)" required><input name="salary" type="number" min="1" placeholder="Monthly salary or pension (DT)" required>Months<select name="months"><option value="6">6 months (+10%)</option><option value="10">10 months (+15%)</option><option value="12">12 months (+15%)</option></select>
+CIN <input type="file" name="cin" accept=".pdf,.jpg,.jpeg,.png" required><br>Salary slip or pension proof <input type="file" name="revenu" accept=".pdf,.jpg,.jpeg,.png" required><br>RIB <input type="file" name="rib" accept=".pdf,.jpg,.jpeg,.png" required></fieldset>
+<p id="info"></p><button>Send order</button></form></div>
+<div id="admin" hidden><h1>Admin dashboard</h1><button onclick="location.reload()">Log out</button><h2>Add category</h2><input id="cat" placeholder="Category name"><button onclick="addCategory()">Add category</button>
+<h2>Add product</h2><input id="pname" placeholder="Name"><input id="price" type="number" placeholder="Price"><input id="stock" type="number" placeholder="Stock"><select id="cats"></select><button onclick="addProduct()">Add product</button></div>
+<div id="logged" hidden><h2>Orders</h2><div id="orders"></div></div>
+<script>
+let token, isAdmin;
+const $ = id => document.getElementById(id);
+function show(view) {
+  $('shop').hidden = view === 'mine'; $('client').hidden = view !== 'checkout'; $('logged').hidden = view !== 'mine';
+}
+let price = 0;
+function quote() {
+  const f = $('order').elements, base = price * (Number(f.quantity.value) || 0);
+  if (f.method.value !== 'TRAITE') { $('info').textContent = `Total in cash: ${base.toFixed(3)} DT`; return; }
+  const n = Number(f.months.value), rate = n === 6 ? 10 : 15, total = base * (100 + rate) / 100;
+  $('info').textContent = `Cash price: ${base.toFixed(3)} DT\nTraite price (+${rate}%): ${total.toFixed(3)} DT\n${n} months, about ${(total / n).toFixed(3)} DT per month`;
+}
+function traiteFields(on) { $('traite').hidden = $('traite').disabled = !on; }
+function el(parent, tag, text, click) {
+  const e = document.createElement(tag); e.textContent = text; if (click) e.onclick = click; parent.append(e); return e;
+}
+async function api(url, options = {}) {
+  const headers = {'X-Requested-With': 'XMLHttpRequest', ...options.headers};
+  if (token) headers.Authorization = 'Basic ' + token;
+  const r = await fetch(url, {...options, headers});
+  if (!r.ok) { $('msg').textContent = 'Request failed (' + r.status + '). Check what you entered.'; throw new Error(r.status); }
+  return r;
+}
+const get = async url => (await api(url)).json();
+const post = (url, data) => api(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
+async function register() {
+  await post('/api/register', {email: $('email').value, password: $('pass').value});
+  await login();
+}
+async function login() {
+  token = btoa($('email').value + ':' + $('pass').value);
+  const me = await get('/api/me'); isAdmin = me.admin;
+  $('msg').textContent = 'Logged in as ' + me.email;
+  $('auth').hidden = true; $('admin').hidden = !isAdmin; $('nav').hidden = isAdmin;
+  if (isAdmin) $('logged').hidden = false; else show('shop');
+  await load();
+}
+async function load() {
+  const products = await get('/api/products');
+  $('products').replaceChildren(); 
+  for (const p of products) {
+    el($('products'), 'div', `${p.name}: ${p.price} DT, stock ${p.stock} `).className = 'row';
+    if (p.stock > 0) el($('products').lastChild, 'button', 'Choose', () => {
+      $('choice').value = p.id; $('chosen').textContent = p.name; price = p.price; show('checkout'); quote(); $('client').scrollIntoView();
+    });
+  }
+  $('cats').replaceChildren();
+  for (const c of await get('/api/categories')) el($('cats'), 'option', c.name).value = c.id;
+  if (token) await loadOrders();
+}
+async function loadOrders() {
+  const base = isAdmin ? '/api/admin/orders' : '/api/orders';
+  const list = await get(base);
+  $('orders').replaceChildren();
+  for (const o of list) {
+    const d = el($('orders'), 'div', ''); d.className = 'row';
+    el(d, 'p', `#${o.id} ${o.name}, ${o.phone}, ${o.address}: ${o.items.map(i => i.quantity + ' x ' + i.productName).join(', ')}, ${o.total} DT, ${o.method}, ${o.status}`);
+    if (o.method === 'TRAITE') el(d, 'p', `${o.sector}, CIN ${o.cinNumber}, ${o.job}, salary ${o.salary} DT, ${o.months} months`);
+    o.installments.forEach((x, n) => {
+      const line = el(d, 'div', `${x.dueDate}: ${x.amount} DT ${x.paid ? '(paid) ' : ''}`);
+      if (isAdmin && !x.paid) el(line, 'button', 'Mark paid', () => act(`${base}/${o.id}/paid/${n}`));
+    });
+    if (!isAdmin) continue;
+    for (const t of o.documentTypes) el(d, 'button', 'Download ' + t, async () => {
+      const r = await api(`${base}/${o.id}/documents/${t}`);
+      const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob());
+      a.download = r.headers.get('Content-Disposition').split('filename=')[1]; a.click();
+    });
+    if (o.status === 'PENDING') for (const x of ['confirm', 'reject']) el(d, 'button', x, () => act(`${base}/${o.id}/${x}`));
+  }
+}
+async function act(url) { await api(url, {method: 'POST'}); await load(); }
+async function addCategory() { await post('/api/categories', {name: $('cat').value}); await load(); }
+async function addProduct() {
+  await post('/api/products', {name: $('pname').value, price: $('price').value, stock: $('stock').value,
+    category: $('cats').value ? {id: $('cats').value} : null});
+  await load();
+}
+$('order').onsubmit = async e => {
+  e.preventDefault();
+  await api('/api/orders', {method: 'POST', body: new FormData(e.target)});
+  $('msg').textContent = 'Order sent. Waiting for confirmation.'; e.target.reset(); traiteFields(false); await load(); show('mine');
+};
+</script></body></html>
